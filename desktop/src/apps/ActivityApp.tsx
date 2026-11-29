@@ -95,7 +95,7 @@ export const ActivityApp: React.FC<ActivityAppProps> = ({
               <div className="kpi-grid-4">
                 <div className="kpi-card">
                   <span className="kpi-label">CPU 使用率 ({metrics.cpu_cores} 核)</span>
-                  <strong className="kpi-num tabular">{metrics.cpu_usage_pct}%</strong>
+                  <strong className="kpi-num tabular">{Number(metrics.cpu_usage_pct).toFixed(1)}%</strong>
                 </div>
                 <div className="kpi-card">
                   <span className="kpi-label">物理内存</span>
@@ -133,8 +133,8 @@ export const ActivityApp: React.FC<ActivityAppProps> = ({
                     <tr key={p.pid}>
                       <td className="mono" style={{ fontWeight: 600 }}>{p.pid}</td>
                       <td style={{ fontWeight: 550 }}>{p.name}</td>
-                      <td className="tabular">{p.cpu_pct}%</td>
-                      <td className="tabular">{p.memory_mb} MB</td>
+                      <td className="tabular">{Number(p.cpu_pct).toFixed(1)}%</td>
+                      <td className="tabular">{Number(p.memory_mb).toFixed(1)} MB</td>
                       <td className="mono" style={{ fontSize: 11, color: '#5e616b', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {p.cmd || p.name}
                       </td>
