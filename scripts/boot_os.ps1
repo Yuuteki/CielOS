@@ -1,6 +1,8 @@
 # Boot CielOS 2.0 Standalone Autonomous Linux OS (100% self-contained, zero host dependencies!)
 param(
     [switch]$Headless,
+    [ValidateSet("gtk", "sdl")]
+    [string]$Display = "gtk",
     [int]$MemoryMB = 4096,
     [int]$Smp = 4,
     [int]$MonitorPort = 4455
@@ -29,13 +31,15 @@ if (-not $QemuExe) {
 $SerialLog = Join-Path $Root "image\boot_serial.log"
 $DisplayArgs = if ($Headless) {
     @("-display", "none", "-device", "virtio-vga,xres=1440,yres=900")
-} else {
+} elseif ($Display -eq "sdl") {
     @("-display", "sdl", "-device", "virtio-vga,xres=1440,yres=900")
+} else {
+    @("-display", "gtk,show-menubar=off,zoom-to-fit=on", "-device", "virtio-vga,xres=1440,yres=900")
 }
 
 $AccelHelp = (& $QemuExe -accel help 2>&1) -join "`n"
 $AccelArgs = if ($AccelHelp -match "whpx") {
-    @("-accel", "whpx,kernel-irqchip=off", "-cpu", "max")
+    @("-accel", "whpx", "-cpu", "max,-avx512f")
 } else {
     @("-accel", "tcg,thread=multi", "-cpu", "max")
 }

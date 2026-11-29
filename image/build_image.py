@@ -183,7 +183,7 @@ def main() -> None:
     accel_help = subprocess.run([str(qemu_exe), "-accel", "help"], capture_output=True, text=True).stdout.lower()
     use_whpx = "whpx" in accel_help
     accel_args = (
-        ["-accel", "whpx,kernel-irqchip=off", "-cpu", "max"]
+        ["-accel", "whpx", "-cpu", "max,-avx512f"]
         if use_whpx
         else ["-accel", "tcg,thread=multi", "-cpu", "max"]
     )

@@ -259,6 +259,13 @@ virtio_gpu
 evdev
 EOF
 
+# Fast boot & visible tty0 progress on graphical console (no silent pause during initrd)
+if [ -f /etc/default/grub ]; then
+  sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+  sed -i 's/console=tty0 console=ttyS0,115200/console=ttyS0,115200 console=tty0/g' /etc/default/grub
+  grub-mkconfig -o /boot/grub/grub.cfg || true
+fi
+
 systemctl enable seatd ciel-inferd ciel-sysd ciel-mind
 fc-cache -f || true
 
