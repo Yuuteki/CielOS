@@ -1,0 +1,31 @@
+# Build artifacts & dependencies
+target/
+**/target/
+node_modules/
+**/node_modules/
+desktop/dist/
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+
+# Local large binary assets (NEVER commit models, QEMU, or VM disk images)
+models/
+tools/
+image/downloads/
+image/vendor/
+image/*.qcow2
+image/*.iso
+image/*.tar.gz
+image/*.log
+image/*.ppm
+image/*.png
+
+# Runtime state & secrets
+.env
+*.db
+*.db-wal
+*.db-shm
+.ciel_state/
