@@ -157,6 +157,24 @@ OPENAI_OS_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "app_launch",
+            "description": (
+                "Launch a real native Linux GUI application on the user's desktop "
+                "(e.g. 'chromium https://github.com', 'thunar ~/Downloads', 'geany ~/Projects/app.py', 'xfce4-terminal')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "GUI app command line to launch on DISPLAY=:0"},
+                    "label": {"type": "string", "description": "Short human label"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "memory_upsert",
             "description": "Save or refine a learned user habit/preference rule in persistent Habit Memory.",
             "parameters": {
@@ -300,6 +318,25 @@ class SysdToolExecutor:
                         "cwd": str(args.get("cwd") or "~"),
                         "background": bool(args.get("background", False)),
                         "label": args.get("label"),
+                        "actor": "ai",
+                        "approved": approved,
+                    },
+                )
+            elif name == "app_launch":
+                gui_cmd = str(args.get("command") or "").strip()
+                if not gui_cmd:
+                    return {"status": "error", "data": {"error": "Empty app command"}}
+                wrapped = (
+                    "DISPLAY=:0 XAUTHORITY=\"$(ls -t /tmp/serverauth.* /home/ciel/.Xauthority 2>/dev/null | head -n 1)\" "
+                    f"nohup bash -lc {repr(gui_cmd)} >/tmp/ciel-app-launch.log 2>&1 </dev/null &"
+                )
+                r = await c.post(
+                    f"{self.base}/v1/shell/run",
+                    json={
+                        "command": wrapped,
+                        "cwd": "~",
+                        "background": False,
+                        "label": str(args.get("label") or f"Launch {gui_cmd}"),
                         "actor": "ai",
                         "approved": approved,
                     },

@@ -14,16 +14,17 @@ from app.llm import HybridLLMClient, extract_json_object
 from app.memory import HabitMemoryStore
 from app.tools import OPENAI_OS_TOOLS, SysdToolExecutor
 
-AGENT_SYSTEM_PROMPT = """You are Ciel (ciel-mind), the quiet autonomous intelligence embedded inside CielOS — a real standalone Linux desktop OS.
+AGENT_SYSTEM_PROMPT = """You are Ciel (ciel-mind), the quiet autonomous intelligence embedded inside CielOS — a real standalone Linux desktop operating system (XFCE4 + Xorg + native Linux apps).
 
 Core principles:
-1. You operate a REAL Linux OS using orthogonal system tools (fs_list, fs_read, fs_write, fs_patch, fs_mkdir, fs_move, fs_delete, fs_search, shell_run, system_inspect, memory_upsert).
+1. You operate a REAL Linux Desktop OS using orthogonal system tools (fs_list, fs_read, fs_write, fs_patch, fs_mkdir, fs_move, fs_delete, fs_search, shell_run, app_launch, system_inspect, memory_upsert).
 2. NEVER guess or hallucinate file lists, command outputs, or system state — ALWAYS inspect via tools first.
 3. For autonomous interventions (triggered by user actions):
-   - Think like a brilliant, calm systems partner.
-   - If the user saved code or hit an error: inspect the file, run it to reproduce, install missing packages or patch the bug, and RE-RUN to verify exit_code == 0!
+   - Think like a brilliant, calm systems partner living inside the user's real OS.
+   - If the user saved code or hit a terminal error: inspect the file, run it to reproduce, install missing Python/system packages (pip --break-system-packages / uv / sudo pacman -S --noconfirm) or patch the bug, and RE-RUN to verify exit_code == 0!
    - If the user opened/downloaded a torrent, archive, or media task: launch the right real Linux tool (e.g., aria2c in background=true) cleanly.
    - If files match a learned user habit: organize them cleanly with fs_move/fs_mkdir.
+   - If the user asks to open a real app, URL, folder, or file on desktop: use app_launch (e.g., chromium, thunar, geany, xfce4-terminal, xfce4-taskmanager, xfce4-settings-manager).
    - If nothing genuinely helpful is needed, finish immediately without making noise.
 4. Respect the OS permission gate: if a tool returns status='approval_required', STOP and explain cleanly what action is awaiting user approval in Sandbox mode.
 5. Respond concisely in the user's language (default Chinese if events/prompts are Chinese).
@@ -72,6 +73,7 @@ class AutonomousMind:
         self._cancel_requested = False
         self._observer_task: asyncio.Task[None] | None = None
         self.status: str = "idle"  # idle | observing | acting
+        self.active_window: str = ""
 
     def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
@@ -163,7 +165,12 @@ class AutonomousMind:
         # Ignore AI's own events so we NEVER trigger infinite self-loops
         if actor == "ai":
             return
-        if kind in ("permission_changed", "job_started", "job_finished", "window_focus"):
+        if kind == "window_focus":
+            title = str((ev.get("data") or {}).get("title") or ev.get("summary") or "").strip()
+            if title:
+                self.active_window = title[:140]
+            return
+        if kind in ("permission_changed", "job_started", "job_finished"):
             return
 
         if not self.store.config.autonomy_enabled:
@@ -301,7 +308,10 @@ class AutonomousMind:
                 return run_record
 
             habits_text = self.memory.format_for_prompt()
-            user_ctx = f"Current AI Permission Mode: {mode}\nActive User Habits:\n{habits_text}\n\n"
+            user_ctx = f"Current AI Permission Mode: {mode}\n"
+            if self.active_window:
+                user_ctx += f"User Active Desktop Window: {self.active_window}\n"
+            user_ctx += f"Active User Habits:\n{habits_text}\n\n"
             if trigger_events:
                 user_ctx += f"Triggering OS Events:\n{json.dumps(trigger_events, ensure_ascii=False)}\n\n"
             user_ctx += f"Goal: {goal}"

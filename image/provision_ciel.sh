@@ -40,8 +40,15 @@ report "2_install_linux_os_packages"
 pacman -S --noconfirm --needed \
   base-devel rust git curl tar gzip sudo \
   aria2 python python-pip python-fastapi uvicorn python-httpx python-pydantic python-pydantic-settings uv \
-  ollama seatd cage chromium mesa \
-  noto-fonts noto-fonts-cjk fontconfig
+  ollama mesa \
+  xorg-server xorg-xinit xorg-xrandr xorg-xprop xorg-xsetroot \
+  xfwm4 xfdesktop xfce4-panel xfce4-session xfce4-settings xfce4-appfinder \
+  xfce4-terminal xfce4-taskmanager xfce4-notifyd thunar thunar-archive-plugin gvfs \
+  geany chromium file-roller ristretto galculator \
+  python-gobject gtk3 libnotify xdotool xclip xdg-utils \
+  papirus-icon-theme adwaita-icon-theme \
+  noto-fonts noto-fonts-cjk ttf-jetbrains-mono fontconfig
+pacman -S --noconfirm --needed adw-gtk-theme || true
 
 report "3_fetch_source_payload"
 mkdir -p /tmp/ciel-src
@@ -62,13 +69,17 @@ EOF
 cd /tmp/ciel-src
 RUSTFLAGS="-C debuginfo=0" cargo build --release --offline -j 4 -p ciel-sysd
 
-mkdir -p /opt/ciel/bin /opt/ciel/braind /opt/ciel/desktop /opt/ciel/ollama /opt/ciel/models
+mkdir -p /opt/ciel/bin /opt/ciel/braind /opt/ciel/shell /opt/ciel/desktop /opt/ciel/ollama /opt/ciel/models
 cp /tmp/ciel-src/target/release/ciel-sysd /opt/ciel/bin/ciel-sysd
 chmod +x /opt/ciel/bin/ciel-sysd
 strip /opt/ciel/bin/ciel-sysd || true
 
 cp -r /tmp/ciel-src/braind/* /opt/ciel/braind/
-cp -r /tmp/ciel-src/desktop/dist /opt/ciel/desktop/dist
+cp -r /tmp/ciel-src/shell/* /opt/ciel/shell/
+chmod +x /opt/ciel/shell/*.py /opt/ciel/shell/*.sh
+if [ -d /tmp/ciel-src/desktop/dist ]; then
+  cp -r /tmp/ciel-src/desktop/dist /opt/ciel/desktop/dist
+fi
 
 report "5_embed_standalone_local_llm"
 curl -fsSL "$HOST_URL/model.gguf" -o /opt/ciel/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
@@ -132,50 +143,13 @@ __ciel_notify_cmd() {
 PROMPT_COMMAND="__ciel_notify_cmd"
 EOF
 
-# Frameless Wayland Kiosk launcher
-cat > /opt/ciel/bin/ciel-session.sh <<'EOF'
-#!/usr/bin/env bash
-for _ in $(seq 1 45); do
-  if curl -fsS http://127.0.0.1:9002/v1/health >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.5
-done
-
-export XDG_RUNTIME_DIR="/tmp/xdg-ciel"
-mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-export WLR_RENDERER=pixman
-export WLR_LIBINPUT_NO_DEVICES=1
-export LIBGL_ALWAYS_SOFTWARE=1
-export LANG=zh_CN.UTF-8
-
-mkdir -p /tmp/ciel-chrome/Default
-cat > /tmp/ciel-chrome/Default/Preferences <<'PREF_EOF'
-{"translate":{"enabled":false},"browser":{"custom_chrome_frame":false},"intl":{"accept_languages":"zh-CN,zh"}}
-PREF_EOF
-
-exec cage -s -- chromium \
-  --app=http://127.0.0.1:9002/ \
-  --start-fullscreen \
-  --lang=zh-CN \
-  --user-data-dir=/tmp/ciel-chrome \
-  --disable-gpu \
-  --ozone-platform=wayland \
-  --enable-features=UseOzonePlatform \
-  --disable-features=Translate,TranslateUI \
-  --no-first-run \
-  --no-default-browser-check \
-  --noerrdialogs \
-  --disable-infobars \
-  --disable-session-crashed-bubble \
-  --disable-dev-shm-usage
-EOF
-chmod +x /opt/ciel/bin/ciel-session.sh
+# Real native XFCE4 + Xorg + Porcelain Daylight + GTK3 Ciel Shell setup
+bash /opt/ciel/shell/setup_xfce_desktop.sh
 
 cat > /home/ciel/.bash_profile <<'EOF'
 [[ -f ~/.bashrc ]] && . ~/.bashrc
 if [[ "$(tty)" == "/dev/tty1" ]]; then
-  exec /opt/ciel/bin/ciel-session.sh >/tmp/ciel-kiosk.log 2>&1
+  exec /opt/ciel/bin/ciel-session.sh >/tmp/ciel-xsession.log 2>&1
 fi
 EOF
 
@@ -196,6 +170,7 @@ Environment=OLLAMA_MODELS=/opt/ciel/ollama
 ExecStart=/usr/bin/ollama serve
 Restart=always
 RestartSec=2
+TimeoutStopSec=3s
 
 [Install]
 WantedBy=multi-user.target
@@ -216,6 +191,7 @@ Environment=CIEL_STATE_DIR=/home/ciel/.ciel_state
 ExecStart=/opt/ciel/bin/ciel-sysd
 Restart=always
 RestartSec=2
+TimeoutStopSec=3s
 
 [Install]
 WantedBy=multi-user.target
@@ -240,6 +216,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/uvicorn app.main:app --host 0.0.0.0 --port 9002
 Restart=always
 RestartSec=2
+TimeoutStopSec=3s
 
 [Install]
 WantedBy=multi-user.target
@@ -266,7 +243,7 @@ if [ -f /etc/default/grub ]; then
   grub-mkconfig -o /boot/grub/grub.cfg || true
 fi
 
-systemctl enable seatd ciel-inferd ciel-sysd ciel-mind
+systemctl enable ciel-inferd ciel-sysd ciel-mind
 fc-cache -f || true
 
 report "8_cleanup_and_finalize"

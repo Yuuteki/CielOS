@@ -40,14 +40,20 @@ where
             for p in event.paths {
                 let ps = p.to_string_lossy().to_string();
                 let norm = ps.replace('\\', "/");
-                if norm.contains("/.git/")
+                let rel = p.strip_prefix(&watch_root).unwrap_or(p.as_path());
+                let has_hidden_segment = rel.components().any(|c| {
+                    let s = c.as_os_str().to_string_lossy();
+                    s.starts_with('.')
+                });
+                if has_hidden_segment
                     || norm.contains("/node_modules/")
                     || norm.contains("/__pycache__/")
-                    || norm.contains("/.ciel_state/")
-                    || norm.contains("/.cache/")
-                    || norm.contains("/.venv/")
+                    || norm.contains("/target/")
                     || norm.ends_with(".tmp")
                     || norm.ends_with(".swp")
+                    || norm.ends_with(".part")
+                    || norm.ends_with(".crdownload")
+                    || norm.ends_with('~')
                 {
                     continue;
                 }

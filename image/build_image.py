@@ -65,7 +65,9 @@ def build_payload_tarball() -> None:
         add_tree(tf, ROOT_DIR / "sysd", "sysd")
         add_tree(tf, IMAGE_DIR / "vendor", "vendor", skip_target=False)
         add_tree(tf, ROOT_DIR / "braind", "braind")
-        add_tree(tf, ROOT_DIR / "desktop" / "dist", "desktop/dist")
+        add_tree(tf, ROOT_DIR / "shell", "shell")
+        if (ROOT_DIR / "desktop" / "dist").exists():
+            add_tree(tf, ROOT_DIR / "desktop" / "dist", "desktop/dist")
 
     print(f"[build_image] Payload ready: {PAYLOAD_TGZ.stat().st_size / (1024*1024):.1f} MiB", flush=True)
 
@@ -176,9 +178,9 @@ def main() -> None:
     build_payload_tarball()
     build_seed()
 
-    print(f"[build_image] Preparing 12G sparse disk image {TARGET_QCOW2}...", flush=True)
+    print(f"[build_image] Preparing 14G sparse disk image {TARGET_QCOW2}...", flush=True)
     shutil.copy2(BASE_QCOW2, TARGET_QCOW2)
-    subprocess.run([str(qemu_img), "resize", str(TARGET_QCOW2), "12G"], check=True)
+    subprocess.run([str(qemu_img), "resize", str(TARGET_QCOW2), "14G"], check=True)
 
     accel_help = subprocess.run([str(qemu_exe), "-accel", "help"], capture_output=True, text=True).stdout.lower()
     use_whpx = "whpx" in accel_help

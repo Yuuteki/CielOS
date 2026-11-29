@@ -21,15 +21,19 @@ class HybridLLMClient:
     def __init__(self, store: ConfigStore):
         self.store = store
         self._local_offline_until: float = 0.0
+        self._local_ok_until: float = 0.0
         self._discovered_local_model: str | None = None
 
     async def probe_local(self) -> dict[str, Any]:
         cfg = self.store.config
-        if time.monotonic() < self._local_offline_until:
+        now = time.monotonic()
+        if now < self._local_ok_until and self._discovered_local_model:
+            return {"connected": True, "model": self._discovered_local_model}
+        if now < self._local_offline_until:
             return {"connected": False, "model": self._discovered_local_model or cfg.local_model}
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=1.0, read=2.0, write=2.0, pool=2.0),
+                timeout=httpx.Timeout(connect=1.5, read=5.0, write=2.0, pool=2.0),
                 trust_env=False,
             ) as client:
                 r = await client.get(f"{cfg.local_base_url.rstrip('/')}/models")
@@ -39,6 +43,7 @@ class HybridLLMClient:
                     if models:
                         self._discovered_local_model = str(models[0].get("id") or cfg.local_model)
                     self._local_offline_until = 0.0
+                    self._local_ok_until = time.monotonic() + 8.0
                     return {"connected": True, "model": self._discovered_local_model or cfg.local_model}
         except Exception:
             self._local_offline_until = time.monotonic() + 4.0
