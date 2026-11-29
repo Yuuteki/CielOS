@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+exec > /dev/ttyS0 2>&1
+
+HOST_URL="http://10.0.2.2:19091"
+PROVISION_OK=0
+
+on_exit() {
+  rc=$?
+  if [ "$PROVISION_OK" != "1" ]; then
+    echo "=== [CIELOS-PROVISION] FAILED (rc=$rc) ==="
+    curl -fsS -X POST -d "rc=$rc" "$HOST_URL/failed" 2>/dev/null || true
+    sync
+    poweroff -f
+  fi
+}
+trap on_exit EXIT
+
+report() {
+  echo "=== [CIELOS-PROVISION] $1 ==="
+  curl -fsS -X POST -d "stage=$1" "$HOST_URL/progress" 2>/dev/null || true
+}
+
+report "1_configure_tsinghua_mirrors"
+cat > /etc/pacman.d/mirrorlist <<'EOF'
+Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch
+EOF
+sed -i 's/^#ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf || true
+
+pacman -Sy --noconfirm archlinux-keyring || true
+
+report "2_install_linux_os_packages"
+pacman -S --noconfirm --needed \
+  base-devel rust git curl tar gzip sudo \
+  aria2 python python-pip python-fastapi uvicorn python-httpx python-pydantic python-pydantic-settings uv \
+  ollama seatd cage chromium mesa \
+  noto-fonts noto-fonts-cjk fontconfig
+
+report "3_fetch_source_payload"
+mkdir -p /tmp/ciel-src
+curl -fsSL "$HOST_URL/ciel-payload.tar.gz" -o /tmp/ciel-payload.tar.gz
+tar -xzf /tmp/ciel-payload.tar.gz -C /tmp/ciel-src
+rm -f /tmp/ciel-payload.tar.gz
+
+report "4_compile_rust_ciel_sysd"
+mkdir -p /tmp/ciel-src/.cargo
+cat > /tmp/ciel-src/.cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "/tmp/ciel-src/vendor"
+EOF
+
+cd /tmp/ciel-src
+RUSTFLAGS="-C debuginfo=0" cargo build --release --offline -j 4 -p ciel-sysd
+
+mkdir -p /opt/ciel/bin /opt/ciel/braind /opt/ciel/desktop /opt/ciel/ollama /opt/ciel/models
+cp /tmp/ciel-src/target/release/ciel-sysd /opt/ciel/bin/ciel-sysd
+chmod +x /opt/ciel/bin/ciel-sysd
+strip /opt/ciel/bin/ciel-sysd || true
+
+cp -r /tmp/ciel-src/braind/* /opt/ciel/braind/
+cp -r /tmp/ciel-src/desktop/dist /opt/ciel/desktop/dist
+
+report "5_embed_standalone_local_llm"
+curl -fsSL "$HOST_URL/model.gguf" -o /opt/ciel/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+cat > /opt/ciel/models/Modelfile <<'EOF'
+FROM /opt/ciel/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+PARAMETER temperature 0.2
+PARAMETER num_ctx 8192
+EOF
+
+OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama serve >/tmp/ollama-import.log 2>&1 &
+OLLAMA_PID=$!
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8081/api/tags >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama create qwen2.5-1.5b-instruct-q4_k_m -f /opt/ciel/models/Modelfile
+kill "$OLLAMA_PID" || true
+wait "$OLLAMA_PID" 2>/dev/null || true
+# Remove duplicate raw gguf now that ollama blob store owns it
+rm -f /opt/ciel/models/qwen2.5-1.5b-instruct-q4_k_m.gguf /tmp/ollama-import.log
+
+report "6_create_ciel_user_and_workspace"
+if ! id ciel >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -G wheel,seat,video,input,render ciel
+  echo "ciel:ciel" | chpasswd
+fi
+echo "ciel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/ciel
+chmod 440 /etc/sudoers.d/ciel
+
+mkdir -p /home/ciel/{Desktop,Documents,Downloads,Projects,Pictures,Sandbox,.ciel_state}
+
+# Helpful welcome README on Desktop
+cat > /home/ciel/Desktop/Welcome_to_CielOS.md <<'EOF'
+# Welcome to CielOS
+
+CielOS 是一台完全独立的 Linux 自治操作系统：
+- 双击文件打开编辑器，或用底部 Dock 打开文件管理器、真 Linux bash 终端与活动监视器。
+- 顶部状态栏可随时切换 AI 系统权限：「关闭 / 沙箱 / 全部」。
+- 在「系统设置」中配置云端 API（DeepSeek / OpenAI / Gemini 等），即可让 Ciel 获得更强的自主 Debug、自动装包、后台下载与按习惯整理文件能力；断网时自动使用内置本地模型。
+EOF
+
+# Configure real bash PROMPT_COMMAND hook to emit failed command events to ciel-sysd
+cat > /home/ciel/.bashrc <<'EOF'
+export PS1='\[\e[36m\]ciel@cielos\[\e[0m\]:\[\e[34m\]\w\[\e[0m\]\$ '
+export PATH="$HOME/.local/bin:$PATH"
+
+__ciel_notify_cmd() {
+  local ec=$?
+  local last_cmd
+  last_cmd=$(history 1 | sed 's/^[ ]*[0-9]*[ ]*//')
+  if [ "$ec" -ne 0 ] && [ -n "$last_cmd" ]; then
+    (curl -fsS -m 1 -X POST http://127.0.0.1:9001/v1/events/emit \
+      -H 'Content-Type: application/json' \
+      -d "{\"kind\":\"terminal_command\",\"actor\":\"user\",\"path\":\"$PWD\",\"summary\":\"Command exited $ec: $last_cmd\",\"data\":{\"command\":$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$last_cmd"),\"cwd\":\"$PWD\",\"exit_code\":$ec}}" >/dev/null 2>&1 &)
+  fi
+}
+PROMPT_COMMAND="__ciel_notify_cmd"
+EOF
+
+# Frameless Wayland Kiosk launcher
+cat > /opt/ciel/bin/ciel-session.sh <<'EOF'
+#!/usr/bin/env bash
+for _ in $(seq 1 45); do
+  if curl -fsS http://127.0.0.1:9002/v1/health >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+export XDG_RUNTIME_DIR="/tmp/xdg-ciel"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+export WLR_RENDERER=pixman
+export WLR_LIBINPUT_NO_DEVICES=1
+export LIBGL_ALWAYS_SOFTWARE=1
+export LANG=zh_CN.UTF-8
+
+mkdir -p /tmp/ciel-chrome/Default
+cat > /tmp/ciel-chrome/Default/Preferences <<'PREF_EOF'
+{"translate":{"enabled":false},"browser":{"custom_chrome_frame":false},"intl":{"accept_languages":"zh-CN,zh"}}
+PREF_EOF
+
+exec cage -s -- chromium \
+  --app=http://127.0.0.1:9002/ \
+  --start-fullscreen \
+  --lang=zh-CN \
+  --user-data-dir=/tmp/ciel-chrome \
+  --disable-gpu \
+  --ozone-platform=wayland \
+  --enable-features=UseOzonePlatform \
+  --disable-features=Translate,TranslateUI \
+  --no-first-run \
+  --no-default-browser-check \
+  --noerrdialogs \
+  --disable-infobars \
+  --disable-session-crashed-bubble \
+  --disable-dev-shm-usage
+EOF
+chmod +x /opt/ciel/bin/ciel-session.sh
+
+cat > /home/ciel/.bash_profile <<'EOF'
+[[ -f ~/.bashrc ]] && . ~/.bashrc
+if [[ "$(tty)" == "/dev/tty1" ]]; then
+  exec /opt/ciel/bin/ciel-session.sh >/tmp/ciel-kiosk.log 2>&1
+fi
+EOF
+
+chown -R ciel:ciel /home/ciel /opt/ciel/ollama
+
+report "7_install_systemd_services"
+cat > /etc/systemd/system/ciel-inferd.service <<'EOF'
+[Unit]
+Description=CielOS Standalone Local Inference Daemon (Ollama + Embedded GGUF)
+After=network.target
+
+[Service]
+Type=simple
+User=ciel
+Environment=OLLAMA_HOST=127.0.0.1:8081
+Environment=OLLAMA_MODELS=/opt/ciel/ollama
+ExecStart=/usr/bin/ollama serve
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/ciel-sysd.service <<'EOF'
+[Unit]
+Description=CielOS Rust System Kernel Daemon (VFS, Permission Gate, CoW Undo, PTY, /proc)
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+User=ciel
+Environment=CIEL_SYSD_HOST=0.0.0.0
+Environment=CIEL_SYSD_PORT=9001
+Environment=CIEL_HOME_DIR=/home/ciel
+Environment=CIEL_STATE_DIR=/home/ciel/.ciel_state
+ExecStart=/opt/ciel/bin/ciel-sysd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/ciel-mind.service <<'EOF'
+[Unit]
+Description=CielOS Autonomous Brain & Desktop Static Host
+After=ciel-sysd.service ciel-inferd.service network.target
+Requires=ciel-sysd.service
+
+[Service]
+Type=simple
+User=ciel
+WorkingDirectory=/opt/ciel/braind
+Environment=CIEL_SYSD_URL=http://127.0.0.1:9001
+Environment=CIEL_LOCAL_LLM_URL=http://127.0.0.1:8081/v1
+Environment=CIEL_LOCAL_LLM_MODEL=qwen2.5-1.5b-instruct-q4_k_m
+Environment=CIEL_HOME_DIR=/home/ciel
+Environment=CIEL_STATE_DIR=/home/ciel/.ciel_state
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/uvicorn app.main:app --host 0.0.0.0 --port 9002
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin ciel %I $TERM
+EOF
+
+# Load virtio-gpu early
+mkdir -p /etc/modules-load.d
+cat > /etc/modules-load.d/cielos.conf <<'EOF'
+virtio_gpu
+evdev
+EOF
+
+systemctl enable seatd ciel-inferd ciel-sysd ciel-mind
+fc-cache -f || true
+
+report "8_cleanup_and_finalize"
+rm -rf /tmp/ciel-src /root/.cargo
+pacman -Scc --noconfirm || true
+mkdir -p /etc/cloud
+touch /etc/cloud/cloud-init.disabled
+
+PROVISION_OK=1
+sync
+echo "=== [CIELOS-PROVISION] BUILD COMPLETE! ==="
+curl -fsS -X POST -d "status=ok" "$HOST_URL/done" || true
+sleep 1
+poweroff
