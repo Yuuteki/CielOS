@@ -178,9 +178,9 @@ def main() -> None:
     build_payload_tarball()
     build_seed()
 
-    print(f"[build_image] Preparing 14G sparse disk image {TARGET_QCOW2}...", flush=True)
+    print(f"[build_image] Preparing 20G sparse disk image {TARGET_QCOW2}...", flush=True)
     shutil.copy2(BASE_QCOW2, TARGET_QCOW2)
-    subprocess.run([str(qemu_img), "resize", str(TARGET_QCOW2), "14G"], check=True)
+    subprocess.run([str(qemu_img), "resize", str(TARGET_QCOW2), "20G"], check=True)
 
     accel_help = subprocess.run([str(qemu_exe), "-accel", "help"], capture_output=True, text=True).stdout.lower()
     use_whpx = "whpx" in accel_help

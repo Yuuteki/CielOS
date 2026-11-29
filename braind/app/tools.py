@@ -327,7 +327,10 @@ class SysdToolExecutor:
                 if not gui_cmd:
                     return {"status": "error", "data": {"error": "Empty app command"}}
                 wrapped = (
-                    "DISPLAY=:0 XAUTHORITY=\"$(ls -t /tmp/serverauth.* /home/ciel/.Xauthority 2>/dev/null | head -n 1)\" "
+                    'PID_ENV=$(pgrep -x plasmashell | head -n 1); [ -n "$PID_ENV" ] || PID_ENV=$(pgrep -x kded6 | head -n 1); '
+                    'eval "$(tr \'\\0\' \'\\n\' < /proc/$PID_ENV/environ '
+                    '| grep -E \'^(DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|XAUTHORITY|LANG|LC_ALL)=\' '
+                    '| sed \'s/^/export /\')"; '
                     f"nohup bash -lc {repr(gui_cmd)} >/tmp/ciel-app-launch.log 2>&1 </dev/null &"
                 )
                 r = await c.post(

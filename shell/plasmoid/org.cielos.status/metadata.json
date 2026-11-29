@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "yuntian0011@gmail.com",
+                "Name": "CielOS Team"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "CielOS native top-bar AI status indicator, hardware-enforced 3-way permission switcher (Off / Sandbox / Full), and Spotlight trigger.",
+        "Description[zh_CN]": "CielOS 顶栏原生 AI 状态指示、三态硬件级权限切换器（关闭 / 沙箱 / 全部）与 ⌘K 指令栏入口",
+        "Icon": "weather-few-clouds",
+        "Id": "org.cielos.status",
+        "License": "MIT",
+        "Name": "CielOS AI Status & Permission",
+        "Name[zh_CN]": "CielOS 自治状态与权限",
+        "Version": "3.0.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

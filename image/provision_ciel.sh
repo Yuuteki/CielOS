@@ -38,17 +38,39 @@ pacman -Sy --noconfirm archlinux-keyring || true
 
 report "2_install_linux_os_packages"
 pacman -S --noconfirm --needed \
-  base-devel rust git curl tar gzip sudo \
+  base-devel rust git curl tar gzip sudo parted btrfs-progs mesa mesa-utils \
   aria2 python python-pip python-fastapi uvicorn python-httpx python-pydantic python-pydantic-settings uv \
-  ollama mesa \
-  xorg-server xorg-xinit xorg-xrandr xorg-xprop xorg-xsetroot \
-  xfwm4 xfdesktop xfce4-panel xfce4-session xfce4-settings xfce4-appfinder \
-  xfce4-terminal xfce4-taskmanager xfce4-notifyd thunar thunar-archive-plugin gvfs \
-  geany chromium file-roller ristretto galculator \
-  python-gobject gtk3 libnotify xdotool xclip xdg-utils \
-  papirus-icon-theme adwaita-icon-theme \
-  noto-fonts noto-fonts-cjk ttf-jetbrains-mono fontconfig
-pacman -S --noconfirm --needed adw-gtk-theme || true
+  nodejs npm ollama \
+  networkmanager pipewire pipewire-pulse pipewire-alsa wireplumber \
+  xorg-xwayland qt6-wayland \
+  plasma-desktop kwin systemsettings plasma-nm plasma-pa plasma-systemmonitor \
+  plasma-workspace kscreen kinfocenter powerdevil polkit-kde-agent \
+  xdg-desktop-portal-kde breeze breeze-gtk kde-gtk-config breeze-icons papirus-icon-theme \
+  dolphin dolphin-plugins ark ffmpegthumbs kdegraphics-thumbnailers \
+  konsole kate code firefox firefox-i18n-zh-cn chromium \
+  vlc okular gwenview spectacle kcalc qbittorrent \
+  discover packagekit-qt6 flatpak \
+  fcitx5 fcitx5-chinese-addons fcitx5-configtool fcitx5-qt fcitx5-gtk \
+  python-gobject gtk3 libnotify xdg-utils \
+  noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-jetbrains-mono fontconfig
+pacman -S --noconfirm --needed inter-font fcitx5-pinyin-zhwiki || true
+
+grep -q "^zh_CN.UTF-8 UTF-8" /etc/locale.gen || echo "zh_CN.UTF-8 UTF-8" >> /etc/locale.gen
+grep -q "^en_US.UTF-8 UTF-8" /etc/locale.gen || echo "en_US.UTF-8 UTF-8" >> /etc/locale.gen
+locale-gen
+printf 'LANG=zh_CN.UTF-8\nLC_MESSAGES=zh_CN.UTF-8\n' > /etc/locale.conf
+
+cat > /etc/os-release <<'EOF'
+NAME="CielOS"
+PRETTY_NAME="CielOS 3.0 (Porcelain Daylight)"
+ID=cielos
+ID_LIKE=arch
+VERSION_ID="3.0"
+VERSION="3.0 (Porcelain Daylight)"
+HOME_URL="https://github.com/Yuuteki/CielOS"
+ANSI_COLOR="38;2;2;132;199"
+LOGO=start-here-kde-plasma
+EOF
 
 report "3_fetch_source_payload"
 mkdir -p /tmp/ciel-src
@@ -143,13 +165,14 @@ __ciel_notify_cmd() {
 PROMPT_COMMAND="__ciel_notify_cmd"
 EOF
 
-# Real native XFCE4 + Xorg + Porcelain Daylight + GTK3 Ciel Shell setup
-bash /opt/ciel/shell/setup_xfce_desktop.sh
+# Real native KDE Plasma 6 Porcelain Daylight + Native QML Ciel Shell setup
+usermod -aG wheel,video,input,render,audio,network ciel 2>/dev/null || usermod -aG wheel,video,input,render,audio ciel
+bash /opt/ciel/shell/setup_plasma_desktop.sh
 
 cat > /home/ciel/.bash_profile <<'EOF'
 [[ -f ~/.bashrc ]] && . ~/.bashrc
 if [[ "$(tty)" == "/dev/tty1" ]]; then
-  exec /opt/ciel/bin/ciel-session.sh >/tmp/ciel-xsession.log 2>&1
+  exec /opt/ciel/bin/ciel-session.sh >/tmp/ciel-plasma.log 2>&1
 fi
 EOF
 
@@ -167,6 +190,7 @@ User=ciel
 Environment=HOME=/opt/ciel
 Environment=OLLAMA_HOST=127.0.0.1:8081
 Environment=OLLAMA_MODELS=/opt/ciel/ollama
+Environment=OLLAMA_KEEP_ALIVE=3m
 ExecStart=/usr/bin/ollama serve
 Restart=always
 RestartSec=2
@@ -243,7 +267,8 @@ if [ -f /etc/default/grub ]; then
   grub-mkconfig -o /boot/grub/grub.cfg || true
 fi
 
-systemctl enable ciel-inferd ciel-sysd ciel-mind
+systemctl enable NetworkManager ciel-inferd ciel-sysd ciel-mind
+systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
 fc-cache -f || true
 
 report "8_cleanup_and_finalize"

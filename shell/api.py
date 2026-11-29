@@ -105,6 +105,10 @@ def update_config(patch: dict[str, Any]) -> dict[str, Any]:
     return _req("POST", f"{MIND_URL}/v1/config", patch, timeout=10.0)
 
 
+def test_cloud_config(payload: dict[str, Any]) -> dict[str, Any]:
+    return _req("POST", f"{MIND_URL}/v1/config/test", payload, timeout=25.0)
+
+
 def send_chat(message: str) -> dict[str, Any]:
     return _req("POST", f"{MIND_URL}/v1/chat", {"message": message}, timeout=120.0)
 

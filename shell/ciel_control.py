@@ -276,8 +276,15 @@ class CielControlCenter(Gtk.Window):
         save_btn.get_style_context().add_class("btn-primary")
         save_btn.connect("clicked", self._save_config)
         save_row.pack_start(save_btn, False, False, 0)
+
+        test_btn = Gtk.Button(label="测试云端连通性")
+        test_btn.get_style_context().add_class("btn-secondary")
+        test_btn.connect("clicked", self._test_cloud_config)
+        save_row.pack_start(test_btn, False, False, 0)
+
         self.save_msg_lbl = Gtk.Label(label="", xalign=0)
         self.save_msg_lbl.get_style_context().add_class("muted")
+        self.save_msg_lbl.set_line_wrap(True)
         save_row.pack_start(self.save_msg_lbl, True, True, 0)
         cloud_card.pack_start(save_row, False, False, 0)
 
@@ -325,6 +332,31 @@ class CielControlCenter(Gtk.Window):
                 GLib.idle_add(self.refresh_all_async)
             except Exception as exc:
                 GLib.idle_add(self.save_msg_lbl.set_text, f"保存失败：{exc}")
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _test_cloud_config(self, *_args: object) -> None:
+        payload = {
+            "cloud_base_url": self.url_entry.get_text().strip(),
+            "cloud_model": self.model_entry.get_text().strip(),
+        }
+        key = self.key_entry.get_text().strip()
+        if key:
+            payload["cloud_api_key"] = key
+        self.save_msg_lbl.set_text("正在测速云端 API…")
+
+        def _w() -> None:
+            try:
+                res = api.test_cloud_config(payload)
+                if res.get("ok"):
+                    GLib.idle_add(
+                        self.save_msg_lbl.set_text,
+                        f"连接成功 ✓ · {res.get('latency_ms', 0)}ms · {res.get('model', '')}",
+                    )
+                else:
+                    GLib.idle_add(self.save_msg_lbl.set_text, f"连接失败：{res.get('error', '未知错误')}")
+            except Exception as exc:
+                GLib.idle_add(self.save_msg_lbl.set_text, f"测速异常：{exc}")
 
         threading.Thread(target=_w, daemon=True).start()
 

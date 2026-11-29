@@ -102,6 +102,41 @@ def create_app(state_dir: Path | None = None) -> FastAPI:
         updated = store.update(patch)
         return updated.public_dict()
 
+    @app.post("/v1/config/test")
+    async def test_cloud_config(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        import time as _time
+        import httpx as _httpx
+
+        body = payload or {}
+        cfg = store.config
+        base_url = str(body.get("cloud_base_url") or cfg.cloud_base_url).strip().rstrip("/")
+        api_key = str(body.get("cloud_api_key") or cfg.cloud_api_key).strip()
+        model = str(body.get("cloud_model") or cfg.cloud_model).strip()
+        if not base_url or not api_key or not model:
+            return {"ok": False, "error": "请先填写 Base URL、Model 与 API Key"}
+        t0 = _time.perf_counter()
+        try:
+            async with _httpx.AsyncClient(timeout=20.0) as client:
+                r = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model,
+                        "messages": [{"role": "user", "content": "Reply OK"}],
+                        "max_tokens": 5,
+                        "temperature": 0.0,
+                    },
+                )
+                ms = round((_time.perf_counter() - t0) * 1000)
+                if r.status_code >= 400:
+                    return {"ok": False, "latency_ms": ms, "error": f"HTTP {r.status_code}: {r.text[:200]}"}
+                data = r.json()
+                reply = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "OK"
+                return {"ok": True, "latency_ms": ms, "model": data.get("model") or model, "reply": str(reply).strip()[:40]}
+        except Exception as exc:
+            ms = round((_time.perf_counter() - t0) * 1000)
+            return {"ok": False, "latency_ms": ms, "error": str(exc)[:220]}
+
     @app.post("/v1/chat")
     async def chat(req: ChatReq) -> dict[str, Any]:
         run = await mind.run_task(goal=req.message, source="chat")
