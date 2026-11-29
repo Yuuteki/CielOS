@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
-exec > /dev/ttyS0 2>&1
+trap '' HUP
+systemctl stop serial-getty@ttyS0.service 2>/dev/null || true
+exec > >(tee -a /var/log/ciel-provision.log > /dev/console) 2>&1
 
 HOST_URL="http://10.0.2.2:19091"
 PROVISION_OK=0
@@ -10,9 +12,13 @@ on_exit() {
   rc=$?
   if [ "$PROVISION_OK" != "1" ]; then
     echo "=== [CIELOS-PROVISION] FAILED (rc=$rc) ==="
+    if [ -f /tmp/ollama-import.log ]; then
+      echo "--- /tmp/ollama-import.log ---"
+      cat /tmp/ollama-import.log || true
+    fi
     curl -fsS -X POST -d "rc=$rc" "$HOST_URL/failed" 2>/dev/null || true
     sync
-    poweroff -f
+    systemctl poweroff || poweroff
   fi
 }
 trap on_exit EXIT
@@ -72,15 +78,17 @@ PARAMETER temperature 0.2
 PARAMETER num_ctx 8192
 EOF
 
-OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama serve >/tmp/ollama-import.log 2>&1 &
+mkdir -p /opt/ciel/ollama /opt/ciel/.ollama
+HOME=/opt/ciel OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama serve >/tmp/ollama-import.log 2>&1 &
 OLLAMA_PID=$!
-for _ in $(seq 1 30); do
+for _ in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:8081/api/tags >/dev/null 2>&1; then
     break
   fi
   sleep 0.5
 done
-OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama create qwen2.5-1.5b-instruct-q4_k_m -f /opt/ciel/models/Modelfile
+HOME=/opt/ciel OLLAMA_HOST=127.0.0.1:8081 OLLAMA_MODELS=/opt/ciel/ollama ollama create qwen2.5-1.5b-instruct-q4_k_m -f /opt/ciel/models/Modelfile
+curl -fsS http://127.0.0.1:8081/v1/models
 kill "$OLLAMA_PID" || true
 wait "$OLLAMA_PID" 2>/dev/null || true
 # Remove duplicate raw gguf now that ollama blob store owns it
@@ -171,7 +179,7 @@ if [[ "$(tty)" == "/dev/tty1" ]]; then
 fi
 EOF
 
-chown -R ciel:ciel /home/ciel /opt/ciel/ollama
+chown -R ciel:ciel /home/ciel /opt/ciel/ollama /opt/ciel/.ollama
 
 report "7_install_systemd_services"
 cat > /etc/systemd/system/ciel-inferd.service <<'EOF'
@@ -182,6 +190,7 @@ After=network.target
 [Service]
 Type=simple
 User=ciel
+Environment=HOME=/opt/ciel
 Environment=OLLAMA_HOST=127.0.0.1:8081
 Environment=OLLAMA_MODELS=/opt/ciel/ollama
 ExecStart=/usr/bin/ollama serve

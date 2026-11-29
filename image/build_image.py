@@ -183,7 +183,7 @@ def main() -> None:
     accel_help = subprocess.run([str(qemu_exe), "-accel", "help"], capture_output=True, text=True).stdout.lower()
     use_whpx = "whpx" in accel_help
     accel_args = (
-        ["-accel", "whpx,kernel-irqchip=off", "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+avx,+avx2"]
+        ["-accel", "whpx,kernel-irqchip=off", "-cpu", "max"]
         if use_whpx
         else ["-accel", "tcg,thread=multi", "-cpu", "max"]
     )
@@ -219,6 +219,14 @@ def main() -> None:
 
         deadline = time.perf_counter() + 1800
         while proc.poll() is None:
+            if State.failed.is_set():
+                for _ in range(30):
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.5)
+                if proc.poll() is None:
+                    proc.kill()
+                break
             if time.perf_counter() > deadline:
                 proc.kill()
                 sys.exit("Provisioning VM timed out after 30 minutes!")

@@ -35,7 +35,7 @@ $DisplayArgs = if ($Headless) {
 
 $AccelHelp = (& $QemuExe -accel help 2>&1) -join "`n"
 $AccelArgs = if ($AccelHelp -match "whpx") {
-    @("-accel", "whpx,kernel-irqchip=off", "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt")
+    @("-accel", "whpx,kernel-irqchip=off", "-cpu", "max")
 } else {
     @("-accel", "tcg,thread=multi", "-cpu", "max")
 }
